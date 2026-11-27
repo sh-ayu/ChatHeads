@@ -14,13 +14,8 @@
 
 class ClientLevel;
 class MinecraftUIRenderContext;
-class SerializedSkinImpl;
 namespace mce {
 class TextureGroup;
-}
-namespace Bedrock::Application {
-template <typename T0, int WrongThreadBehavior>
-class ThreadOwner;
 }
 
 namespace chatheads {
@@ -64,14 +59,14 @@ public:
     Stats stats();
 
 private:
-    using SkinOwner = Bedrock::Application::ThreadOwner<SerializedSkinImpl, 0>;
-
     struct Entry {
         std::string              key;
         std::string              displayName;
         std::string              xuid;
-        std::weak_ptr<SkinOwner> skinRef;
         uint64_t                 skinHash     = 0;
+        uint32_t                 skinWidth    = 0;
+        uint32_t                 skinHeight   = 0;
+        bool                     faceHatEnabled = true;
         uint64_t                 faceVersion  = 0;
         FaceImage                face;
         std::vector<FaceRun>     runs;

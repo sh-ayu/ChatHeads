@@ -33,6 +33,7 @@ typedef int (*ChatHeads_IsEnabled_t)(void);
 //  - text: full formatted line (with § codes)
 // Writes a NUL-terminated key into outKey and returns its length, or 0 when no known player
 // was found (then no head should be drawn and no indent reserved).
+// A known player's key is available before the skin finishes loading; drawing can return 0 until then.
 typedef size_t (*ChatHeads_ResolveSender_t)(
     int         messageType,
     char const* username,

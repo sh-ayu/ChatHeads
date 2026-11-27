@@ -70,13 +70,16 @@ FaceImage extractFace(
     out.size = faceSize * factor;
     out.rgba.assign(size_t(out.size) * out.size * 4, 0);
 
+    bool hasFaceData = false;
     for (uint32_t y = 0; y < faceSize; ++y) {
         for (uint32_t x = 0; x < faceSize; ++x) {
             Px p = readPx(rgba, width, faceX + x, faceY + y);
+            hasFaceData = hasFaceData || p.r != 0 || p.g != 0 || p.b != 0 || p.a != 0;
             p.a  = 255; // base head layer is always opaque
             if (useHat) {
                 Px h = readPx(rgba, width, hatX + x, hatY + y);
                 if (legacy) h.a = h.a < 128 ? 0 : 255; // legacy skins use alpha test, not blending
+                hasFaceData = hasFaceData || h.a != 0;
                 p = blendOver(p, h);
             }
             for (uint32_t dy = 0; dy < factor; ++dy) {
@@ -90,6 +93,7 @@ FaceImage extractFace(
             }
         }
     }
+    if (!hasFaceData) return {}; // An empty face region may be awaiting skin data.
     return out;
 }
 

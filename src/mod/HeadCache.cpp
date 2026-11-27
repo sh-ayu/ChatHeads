@@ -83,25 +83,30 @@ void HeadCache::refresh(ClientLevel& level, HeadConfig const& cfg, double nowSec
         e.online      = true;
         if (e.lastUsedSec <= 0.0) e.lastUsedSec = nowSec;
 
-        std::shared_ptr<SkinOwner> const& skinShared = ple.mSkin->mSkinImpl;
-        if (!skinShared) continue;
-        bool sameSkin = !hatFlip && !e.face.empty() && !e.skinRef.expired() && e.skinRef.lock() == skinShared;
-        if (sameSkin) continue;
+        auto const& skin = ple.mSkin->mSkinImpl;
+        if (!skin) continue;
 
         try {
-            mce::Image const& img = skinShared->mObject.mSkinImage.get();
+            mce::Image const& img = skin->mObject.mSkinImage.get();
             if (img.imageFormat != mce::ImageFormat::RGBA8Unorm) continue;
-            auto     bytes = img.mImageBytes.getSpan();
-            uint64_t hash  = hashBytes(std::span<uint8_t const>(bytes.data(), bytes.size()));
-            e.skinRef      = skinShared;
-            if (!hatFlip && hash == e.skinHash && !e.face.empty()) continue;
-            FaceImage face = extractFace(std::span<uint8_t const>(bytes.data(), bytes.size()), img.mWidth, img.mHeight, opts);
+            auto const bytes = img.mImageBytes.getSpan();
+            std::span<uint8_t const> rgba(bytes.data(), bytes.size());
+            // A skin can finish loading without replacing its player-list reference.
+            uint64_t const hash = hashBytes(rgba);
+            if (!e.face.empty() && e.skinHash == hash && e.skinWidth == img.mWidth && e.skinHeight == img.mHeight
+                && e.faceHatEnabled == cfg.hatLayer) {
+                continue;
+            }
+            FaceImage face = extractFace(rgba, img.mWidth, img.mHeight, opts);
             if (face.empty()) continue;
+            auto runs      = buildRuns(face, 8);
             e.skinHash     = hash;
+            e.skinWidth    = img.mWidth;
+            e.skinHeight   = img.mHeight;
+            e.faceHatEnabled = cfg.hatLayer;
             e.faceVersion  = ++mFaceSerial;
             e.face         = std::move(face);
-            e.runs         = buildRuns(e.face, 8);
-            mKnownDirty    = true;
+            e.runs         = std::move(runs);
             e.textureReady = false;
             e.textureFails = 0;
         } catch (...) {
@@ -130,7 +135,7 @@ void HeadCache::rebuildKnownLocked() {
     mKnown.clear();
     mKnown.reserve(mEntries.size());
     for (auto const& [key, e] : mEntries) {
-        if (e.face.empty()) continue;
+        // History resolves the sender once. A face can become available after the message arrives.
         mKnown.push_back({key, e.xuid});
     }
     // Deterministic order: online first doesn't matter for matching (earliest/longest wins).

@@ -101,6 +101,10 @@ void testFaceRejectsBadInput() {
     CHECK(extractFace(skin, 64, 48).empty());
     std::vector<uint8_t> tiny(16, 0);
     CHECK(extractFace(tiny, 64, 64).empty());
+    CHECK(extractFace(skin, 64, 64).empty()); // Size-correct image without face data yet.
+    fillRect(skin, 64, 8, 8, 8, 0, 0, 0, 255);
+    auto face = extractFace(skin, 64, 64);
+    CHECK(face.pixel(0, 0) == 0xFF000000u); // An opaque black face is valid.
 }
 
 void testRuns() {
