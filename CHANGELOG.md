@@ -2,6 +2,13 @@
 
 All notable changes to **ChatHeads** will be documented in this file.
 
+## [1.0.1] - 2026-11-27
+
+### Fixed
+
+- Refresh cached chat heads when Minecraft finishes loading or updates a skin in place.
+- Reject empty face data and show the head on earlier messages once the sender's skin becomes available.
+
 ## [1.0.0] - 2026-11-27
 
 Initial public release for Minecraft Bedrock **1.26.60.5** / LeviLamina **26.60.8** (Windows x64 client).
