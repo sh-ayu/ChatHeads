@@ -2,6 +2,12 @@
 
 All notable changes to **ChatHeads** will be documented in this file.
 
+## [1.0.2] - 2026-11-27
+
+### Changed
+
+- Add a mod icon (`assets/icon.png`) and use it as the package logo on LeviMC Mods instead of the author's avatar. No code changes.
+
 ## [1.0.1] - 2026-11-27
 
 ### Fixed

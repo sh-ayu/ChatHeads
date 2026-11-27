@@ -51,7 +51,7 @@ target("ChatHeads")
     add_rules("@levibuildscript/modpacker", {
         modName = "ChatHeads",
         modFile = "ChatHeads.dll",
-        modVersion = "1.0.1",
+        modVersion = "1.0.2",
         modPlatform = "client"
     })
     add_files("src/core/*.cpp", "src/mod/*.cpp")
