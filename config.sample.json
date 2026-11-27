@@ -1,0 +1,13 @@
+{
+    "version": 1,
+    "enabled": true,
+    "renderMode": "auto",
+    "hatLayer": true,
+    "scanText": true,
+    "scanSystemMessages": true,
+    "headSize": 8.0,
+    "headGap": 2.0,
+    "maxCachedHeads": 256,
+    "showJavaChatHint": true,
+    "verboseLog": false
+}
