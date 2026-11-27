@@ -6,6 +6,7 @@
   "info": {
     "name": "ChatHeads",
     "description": "Player heads next to chat messages for Minecraft Bedrock. Renders through JavaChat (recommended companion).",
+    "avatar_url": "https://raw.githubusercontent.com/sh-ayu/ChatHeads/main/assets/icon.png",
     "tags": [
       "platform:levilamina",
       "type:mod"
