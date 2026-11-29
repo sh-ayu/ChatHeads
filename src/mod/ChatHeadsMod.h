@@ -74,6 +74,7 @@ private:
     std::atomic<float> mHeadSize{8.0f};
     std::atomic<float> mHeadGap{2.0f};
     std::atomic<bool>  mHintShown{false};
+    double             mLastForcedResolveRefresh{-1.0}; // UI thread only (see ChatHeadsApi.h)
 };
 
 } // namespace chatheads

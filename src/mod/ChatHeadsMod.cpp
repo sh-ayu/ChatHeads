@@ -29,6 +29,8 @@
 namespace chatheads {
 namespace {
 
+constexpr double kForcedResolveRefreshSec = 0.25;
+
 double steadyNowSec() noexcept {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -202,8 +204,12 @@ ChatHeadsMod::resolveSender(int type, std::string_view user, std::string_view xu
     HeadConfig cfg = configCopy();
     refreshFromClient(false);
     auto hit = mCache.resolve(type, user, xuid, text, matchOptionsFrom(cfg));
-    if (!hit && (!user.empty() || !xuid.empty())) {
-        // A brand-new player may talk before our throttled scan saw them.
+    double const now = steadyNowSec();
+    if (!hit && (!user.empty() || !xuid.empty())
+        && (mLastForcedResolveRefresh < 0.0 || now - mLastForcedResolveRefresh >= kForcedResolveRefreshSec)) {
+        // A brand-new player may talk before our throttled scan saw them. Rate-limited so bursts of
+        // unmatched senders (chat relays, history replay) don't rehash every skin per message.
+        mLastForcedResolveRefresh = now;
         refreshFromClient(true);
         hit = mCache.resolve(type, user, xuid, text, matchOptionsFrom(cfg));
     }
