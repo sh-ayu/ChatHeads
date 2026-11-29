@@ -2,6 +2,12 @@
 
 All notable changes to **ChatHeads** will be documented in this file.
 
+## [1.0.3] - 2026-11-29
+
+### Fixed
+
+- Rate-limit the forced skin rescan for unknown chat senders, so bursts of messages from unmatched names (chat relays, history replay) no longer cause frame drops.
+
 ## [1.0.2] - 2026-11-27
 
 ### Changed
