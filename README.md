@@ -12,7 +12,7 @@ Built against **LeviLamina 26.60.8** (Minecraft Bedrock **1.26.60.5**).
 
 ## Features
 
-- **8×8 face plus the hat/overlay layer**, taken from each player's skin. Works with classic 64×32 skins (including Java's "Notch transparency" rule for fully opaque legacy hats), 64×64 skins and HD skins (128×128 and up).
+- **8×8 face plus the hat/overlay layer**, taken from each player's skin. Works with classic 64×32 skins (including Java's "Notch transparency" rule for fully opaque legacy hats), 64×64 skins, HD skins (128×128 and up) and Character Creator (persona) skins, whose head comes from their animated face texture.
 - **Sender detection**, in priority order:
   1. Author XUID (`GuiMessage::mAuthorXuid`)
   2. Sender name (`GuiMessage::mUsername`), including prefixed names such as `[VIP] Steve`
@@ -61,7 +61,7 @@ In JavaChat, heads are on by default (`chatHeads: true`). Turn them off with `/j
 | `headGap` | `2.0` | Gap between head and text (`0`–`6`) |
 | `maxCachedHeads` | `256` | Faces remembered, including offline players (`16`–`2048`) |
 | `showJavaChatHint` | `true` | One-time in-game hint when JavaChat isn't installed |
-| `verboseLog` | `false` | Extra logging |
+| `verboseLog` | `false` | Extra logging: which player each chat line resolved to, plus each skin's format. Also saves raw skin textures and geometry to `mods/ChatHeads/debug/` for bug reports |
 
 ## For mod developers: C API
 

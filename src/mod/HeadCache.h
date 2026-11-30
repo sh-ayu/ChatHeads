@@ -67,6 +67,7 @@ private:
         uint32_t                 skinWidth    = 0;
         uint32_t                 skinHeight   = 0;
         bool                     faceHatEnabled = true;
+        uint64_t                 loggedSkinHash = 0; // last skin described in the log
         uint64_t                 faceVersion  = 0;
         FaceImage                face;
         std::vector<FaceRun>     runs;

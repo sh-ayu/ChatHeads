@@ -1,7 +1,7 @@
 {
   "name": "ChatHeads",
   "entry": "ChatHeads.dll",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "type": "native",
   "platform": "client",
   "description": "Shows player heads next to chat messages. Renders through JavaChat (recommended companion)."

@@ -213,6 +213,17 @@ ChatHeadsMod::resolveSender(int type, std::string_view user, std::string_view xu
         refreshFromClient(true);
         hit = mCache.resolve(type, user, xuid, text, matchOptionsFrom(cfg));
     }
+    if (cfg.verboseLog && mSelf) {
+        std::string snippet = stripFormatting(text).substr(0, 80);
+        mSelf->getLogger().info(
+            "resolve type={} user='{}' xuid='{}' text='{}' -> {}",
+            type,
+            stripFormatting(user),
+            xuid,
+            snippet,
+            hit ? *hit : std::string("(none)")
+        );
+    }
     return hit;
 }
 

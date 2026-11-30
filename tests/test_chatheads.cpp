@@ -1,5 +1,6 @@
 // Standalone unit tests for ChatHeads core logic (no LeviLamina, no game).
 #include "core/HeadFace.h"
+#include "core/SkinGeometry.h"
 #include "core/SenderMatcher.h"
 
 #include <cstdio>
@@ -171,6 +172,77 @@ void testResolveSender() {
     CHECK(!resolveSender(1, "Steve", "", "", {}).has_value());
 }
 
+// Head mesh of a real persona skin's "geometry.animated_face_persona-*" (32x64 frame, normalized UVs
+// stored bottom-up). Front (z = -4) must map to the classic head-front square at (8,8)..(16,16).
+std::vector<MeshPoly> buildMesh(std::vector<std::array<float, 3>> const& pos, std::vector<std::array<float, 2>> const& rawUv) {
+    std::vector<MeshPoly> polys;
+    for (size_t i = 0; i + 4 <= pos.size(); i += 4) {
+        MeshPoly p;
+        for (size_t k = i; k < i + 4; ++k) {
+            p.pos.push_back(pos[k]);
+            p.uv.push_back({rawUv[k][0], 1.0f - rawUv[k][1]});
+        }
+        polys.push_back(std::move(p));
+    }
+    return polys;
+}
+
+void testPersonaGeometry() {
+    std::vector<std::array<float, 3>> pos;
+    auto box = [&](float h, float lo, float hi) {
+        pos = {
+            {-h, hi, -h}, {h, hi, -h}, {h, hi, h},   {-h, hi, h},   {-h, lo, h},  {h, lo, h},
+            {h, lo, -h},  {-h, lo, -h}, {-h, lo, h}, {-h, lo, -h},  {-h, hi, -h}, {-h, hi, h},
+            {h, lo, -h},  {h, lo, h},  {h, hi, h},   {h, hi, -h},   {-h, lo, -h}, {h, lo, -h},
+            {h, hi, -h},  {-h, hi, -h}, {h, lo, h},  {-h, lo, h},   {-h, hi, h},  {h, hi, h},
+        };
+    };
+    std::vector<std::array<float, 2>> headUv = {
+        {0.25f, 0.875f}, {0.5f, 0.875f}, {0.5f, 1.0f},   {0.25f, 1.0f},   {0.75f, 1.0f},  {0.5f, 1.0f},
+        {0.5f, 0.875f},  {0.75f, 0.875f}, {0.0f, 0.75f}, {0.25f, 0.75f},  {0.25f, 0.875f}, {0.0f, 0.875f},
+        {0.5f, 0.75f},   {0.75f, 0.75f}, {0.75f, 0.875f}, {0.5f, 0.875f}, {0.25f, 0.75f}, {0.5f, 0.75f},
+        {0.5f, 0.875f},  {0.25f, 0.875f}, {0.75f, 0.75f}, {1.0f, 0.75f},  {1.0f, 0.875f}, {0.75f, 0.875f},
+    };
+    box(4.0f, 24.0f, 32.0f);
+    auto head = frontFaceUv(buildMesh(pos, headUv));
+    CHECK(head.has_value());
+    auto headPx = uvToPixels(*head, 32, 64, 32, 64);
+    CHECK(headPx && headPx->x == 8 && headPx->y == 8 && headPx->size == 8);
+
+    std::vector<std::array<float, 2>> hatUv = headUv;
+    for (auto& t : hatUv) t[1] -= 0.25f; // hat box sits one 16px row above in the stored (bottom-up) UVs
+    box(4.5f, 23.5f, 32.5f);
+    auto hat = frontFaceUv(buildMesh(pos, hatUv));
+    CHECK(hat.has_value());
+    auto hatPx = uvToPixels(*hat, 32, 64, 32, 64);
+    CHECK(hatPx && hatPx->x == 8 && hatPx->y == 24 && hatPx->size == 8);
+
+    // Animated textures stack frames: the first frame decides the scale, whichever axis they stack on.
+    auto tall = uvToPixels(*head, 32, 64, 32, 192);
+    CHECK(tall && tall->x == 8 && tall->y == 8 && tall->size == 8);
+    auto wide = uvToPixels(*head, 32, 64, 96, 64);
+    CHECK(wide && wide->x == 8 && wide->y == 8 && wide->size == 8);
+    auto hd = uvToPixels(*head, 32, 64, 64, 128);
+    CHECK(hd && hd->x == 16 && hd->y == 16 && hd->size == 16);
+    CHECK(!uvToPixels(*head, 32, 64, 16, 64).has_value()); // smaller than one frame
+    CHECK(!frontFaceUv({}).has_value());
+
+    // Cropping at that rect, with the hat composited on top.
+    auto tex = makeSkin(32, 64);
+    fillRect(tex, 32, 8, 8, 8, 10, 20, 30, 255);
+    setPx(tex, 32, 8, 24, 255, 0, 0, 255);
+    FaceExtractOptions opts;
+    opts.minOutSize = 8;
+    auto face = extractFaceAt(tex, 32, 64, *headPx, &*hatPx, opts);
+    CHECK(face.size == 8);
+    CHECK(face.pixel(0, 0) == 0xFFFF0000u);
+    CHECK(face.pixel(1, 1) == 0xFF0A141Eu);
+    opts.hatLayer = false;
+    CHECK(extractFaceAt(tex, 32, 64, *headPx, &*hatPx, opts).pixel(0, 0) == 0xFF0A141Eu);
+    CHECK(extractFaceAt(tex, 32, 64, PixelRect{28, 8, 8}, nullptr, opts).empty()); // out of bounds
+    CHECK(extractFaceAt(tex, 32, 64, PixelRect{8, 8, 6}, nullptr, opts).empty());  // not a multiple of 8
+}
+
 } // namespace
 
 int main() {
@@ -179,6 +251,7 @@ int main() {
     testLegacyNotchTransparency();
     testFaceRejectsBadInput();
     testRuns();
+    testPersonaGeometry();
     testStripAndNormalize();
     testSenderWindow();
     testResolveSender();

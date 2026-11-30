@@ -24,6 +24,15 @@ Px blendOver(Px dst, Px src) noexcept {
     return {mix(dst.r, src.r), mix(dst.g, src.g), mix(dst.b, src.b), 255};
 }
 
+FaceImage composeFace(
+    std::span<uint8_t const>  rgba,
+    uint32_t                  width,
+    PixelRect                 face,
+    PixelRect const*          hat,
+    bool                      legacy,
+    FaceExtractOptions const& opts
+);
+
 } // namespace
 
 uint32_t FaceImage::pixel(uint32_t x, uint32_t y) const noexcept {
@@ -65,7 +74,40 @@ FaceImage extractFace(
         if (!anyTransparent) useHat = false;
     }
 
-    uint32_t factor = 1;
+    PixelRect const hat{hatX, hatY, faceSize};
+    return composeFace(rgba, width, {faceX, faceY, faceSize}, useHat ? &hat : nullptr, legacy, opts);
+}
+
+FaceImage extractFaceAt(
+    std::span<uint8_t const>  rgba,
+    uint32_t                  width,
+    uint32_t                  height,
+    PixelRect                 face,
+    PixelRect const*          hat,
+    FaceExtractOptions const& opts
+) {
+    auto fits = [&](PixelRect const& r) {
+        return r.size > 0 && r.x <= width && r.size <= width - r.x && r.y <= height && r.size <= height - r.y;
+    };
+    if (width == 0 || height == 0 || rgba.size() < size_t(width) * height * 4) return {};
+    if (face.size % 8 != 0 || !fits(face)) return {};
+    if (hat && (!opts.hatLayer || hat->size != face.size || !fits(*hat))) hat = nullptr;
+    return composeFace(rgba, width, face, hat, false, opts);
+}
+
+namespace {
+
+FaceImage composeFace(
+    std::span<uint8_t const>  rgba,
+    uint32_t                  width,
+    PixelRect                 face,
+    PixelRect const*          hat,
+    bool                      legacy,
+    FaceExtractOptions const& opts
+) {
+    FaceImage      out;
+    uint32_t const faceSize = face.size;
+    uint32_t       factor   = 1;
     while (faceSize * factor < opts.minOutSize && factor < 16) factor *= 2;
     out.size = faceSize * factor;
     out.rgba.assign(size_t(out.size) * out.size * 4, 0);
@@ -73,11 +115,11 @@ FaceImage extractFace(
     bool hasFaceData = false;
     for (uint32_t y = 0; y < faceSize; ++y) {
         for (uint32_t x = 0; x < faceSize; ++x) {
-            Px p = readPx(rgba, width, faceX + x, faceY + y);
+            Px p = readPx(rgba, width, face.x + x, face.y + y);
             hasFaceData = hasFaceData || p.r != 0 || p.g != 0 || p.b != 0 || p.a != 0;
             p.a  = 255; // base head layer is always opaque
-            if (useHat) {
-                Px h = readPx(rgba, width, hatX + x, hatY + y);
+            if (hat) {
+                Px h = readPx(rgba, width, hat->x + x, hat->y + y);
                 if (legacy) h.a = h.a < 128 ? 0 : 255; // legacy skins use alpha test, not blending
                 hasFaceData = hasFaceData || h.a != 0;
                 p = blendOver(p, h);
@@ -96,6 +138,8 @@ FaceImage extractFace(
     if (!hasFaceData) return {}; // An empty face region may be awaiting skin data.
     return out;
 }
+
+} // namespace
 
 uint64_t hashBytes(std::span<uint8_t const> bytes) noexcept {
     uint64_t h = 0xcbf29ce484222325ull;

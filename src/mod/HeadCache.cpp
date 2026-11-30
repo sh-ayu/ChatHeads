@@ -1,10 +1,15 @@
 #include "mod/HeadCache.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <span>
 #include <utility>
 
+#include <ll/api/mod/NativeMod.h>
 #include <mc/client/multiplayer/ClientLevel.h>
 #include <mc/client/renderer/TextureGroup.h>
 #include <mc/client/renderer/screen/MinecraftUIRenderContext.h>
@@ -18,6 +23,11 @@
 #include <mc/deps/core/resource/ResourceLocation.h>
 #include <mc/deps/core/string/HashedString.h>
 #include <mc/deps/core_graphics/ImageBuffer.h>
+#include <mc/deps/json/Value.h>
+#include <mc/world/actor/player/AnimatedImageData.h>
+#include <mc/world/actor/player/persona/AnimatedTextureType.h>
+
+#include "core/SkinGeometry.h"
 #include <mc/deps/input/RectangleArea.h>
 #include <mc/deps/minecraft_renderer/renderer/BedrockTexture.h>
 #include <mc/deps/minecraft_renderer/renderer/BedrockTextureData.h>
@@ -46,6 +56,213 @@ bool isTextureLoaded(mce::TexturePtr const& tex) noexcept {
     if (!data || data->mIsMissingTexture == IsMissingTexture::Yes) return false;
     auto state = static_cast<unsigned char>(static_cast<TextureLoadState>(data->mTextureLoadState));
     return (state & static_cast<unsigned char>(TextureLoadState::LoadedBit)) != 0;
+}
+
+// verboseLog only: raw RGBA (+ geometry JSON) of a skin, for offline inspection of bad heads.
+void dumpSkin(
+    std::filesystem::path const& dir,
+    std::string const&           key,
+    uint64_t                     hash,
+    uint32_t                     width,
+    uint32_t                     height,
+    std::span<uint8_t const>     rgba,
+    Json::Value const&           geometry
+) noexcept {
+    try {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        std::string safe;
+        for (char c : key) safe.push_back((std::isalnum(static_cast<unsigned char>(c)) || c == '_') ? c : '_');
+        char tail[64];
+        std::snprintf(tail, sizeof(tail), "_%016llx_%ux%u", static_cast<unsigned long long>(hash), width, height);
+        std::string const base = safe + tail;
+        if (std::ofstream f(dir / (base + ".rgba"), std::ios::binary); f) {
+            f.write(reinterpret_cast<char const*>(rgba.data()), static_cast<std::streamsize>(rgba.size()));
+        }
+        if (std::ofstream f(dir / (base + ".geometry.json"), std::ios::binary); f) {
+            f << geometry.toStyledString();
+        }
+    } catch (...) {
+    }
+}
+
+// --- skin geometry (persona skins) ---------------------------------------------------------------
+
+std::optional<std::array<float, 3>> readVec(Json::Value const& v, size_t n) {
+    if (!v.isArray() || v.size() < n) return std::nullopt;
+    std::array<float, 3> out{};
+    for (size_t i = 0; i < n; ++i) {
+        Json::Value const& c = v[static_cast<int>(i)];
+        if (!c.isNumeric()) return std::nullopt;
+        out[i] = static_cast<float>(c.asDouble(0.0));
+    }
+    return out;
+}
+
+// Polygons of `bone`'s poly_mesh, with UVs normalized to a top-left origin. Empty when the bone has no
+// usable mesh (cube-based bones keep the classic atlas path).
+std::vector<MeshPoly> readBoneMesh(Json::Value const& bone) {
+    std::vector<MeshPoly> polys;
+    if (!bone.isObject() || !bone.isMember("poly_mesh")) return polys;
+    Json::Value const& mesh = bone["poly_mesh"];
+    if (!mesh.isObject()) return polys;
+    // Bedrock writes normalized mesh UVs bottom-up; pixel UVs are not used by persona meshes.
+    if (!mesh.isMember("normalized_uvs") || !mesh["normalized_uvs"].asBool(false)) return polys;
+    Json::Value const& positions = mesh["positions"];
+    Json::Value const& uvs       = mesh["uvs"];
+    Json::Value const& list      = mesh["polys"];
+    if (!positions.isArray() || !uvs.isArray()) return polys;
+
+    auto addPoly = [&](std::vector<std::pair<uint32_t, uint32_t>> const& verts) {
+        MeshPoly p;
+        for (auto [pi, ui] : verts) {
+            if (pi >= positions.size() || ui >= uvs.size()) return;
+            auto pos = readVec(positions[static_cast<int>(pi)], 3);
+            auto uv  = readVec(uvs[static_cast<int>(ui)], 2);
+            if (!pos || !uv) return;
+            p.pos.push_back(*pos);
+            p.uv.push_back({(*uv)[0], 1.0f - (*uv)[1]});
+        }
+        polys.push_back(std::move(p));
+    };
+
+    if (list.isArray()) {
+        for (uint32_t i = 0; i < list.size(); ++i) {
+            Json::Value const& poly = list[static_cast<int>(i)];
+            if (!poly.isArray()) continue;
+            std::vector<std::pair<uint32_t, uint32_t>> verts;
+            for (uint32_t k = 0; k < poly.size(); ++k) {
+                auto idx = readVec(poly[static_cast<int>(k)], 3); // [position, normal, uv]
+                if (!idx || (*idx)[0] < 0 || (*idx)[2] < 0) {
+                    verts.clear();
+                    break;
+                }
+                verts.emplace_back(static_cast<uint32_t>((*idx)[0]), static_cast<uint32_t>((*idx)[2]));
+            }
+            if (!verts.empty()) addPoly(verts);
+        }
+    } else if (list.isString()) {
+        std::string const kind = list.asString("");
+        uint32_t const    n    = kind == "quad_list" ? 4 : kind == "tri_list" ? 3 : 0;
+        if (n == 0) return polys;
+        for (uint32_t base = 0; base + n <= positions.size(); base += n) {
+            std::vector<std::pair<uint32_t, uint32_t>> verts;
+            for (uint32_t k = 0; k < n; ++k) verts.emplace_back(base + k, base + k);
+            addPoly(verts);
+        }
+    }
+    return polys;
+}
+
+struct GeometryFace {
+    UvRect                face;
+    std::optional<UvRect> hat;
+    float                 texW = 0, texH = 0;
+};
+
+// Finds the head (and hat) front in the geometry whose identifier matches `pred`.
+template <class Pred>
+std::optional<GeometryFace> findGeometryFace(Json::Value const& root, Pred&& pred) {
+    if (!root.isObject() || !root.isMember("minecraft:geometry")) return std::nullopt;
+    Json::Value const& geos = root["minecraft:geometry"];
+    if (!geos.isArray()) return std::nullopt;
+    for (uint32_t g = 0; g < geos.size(); ++g) {
+        Json::Value const& geo = geos[static_cast<int>(g)];
+        if (!geo.isObject() || !geo.isMember("description") || !geo.isMember("bones")) continue;
+        Json::Value const& desc = geo["description"];
+        if (!desc.isObject() || !pred(desc["identifier"].asString(""))) continue;
+        GeometryFace out;
+        out.texW = static_cast<float>(desc["texture_width"].asDouble(0.0));
+        out.texH = static_cast<float>(desc["texture_height"].asDouble(0.0));
+        Json::Value const& bones = geo["bones"];
+        if (!bones.isArray()) continue;
+        std::optional<UvRect> head;
+        for (uint32_t b = 0; b < bones.size(); ++b) {
+            Json::Value const& bone = bones[static_cast<int>(b)];
+            if (!bone.isObject()) continue;
+            std::string const name = bone["name"].asString("");
+            if (name != "head" && name != "hat") continue;
+            auto polys = readBoneMesh(bone);
+            if (polys.empty()) continue;
+            auto rect = frontFaceUv(polys);
+            if (!rect) continue;
+            if (name == "head") head = rect;
+            else out.hat = rect;
+        }
+        if (!head) continue;
+        out.face = *head;
+        return out;
+    }
+    return std::nullopt;
+}
+
+struct FaceSource {
+    FaceImage   face;
+    char const* kind = "classic";
+};
+
+FaceImage extractFromGeometry(
+    GeometryFace const&       geo,
+    mce::Image const&         img,
+    FaceExtractOptions const& opts
+) {
+    if (img.imageFormat != mce::ImageFormat::RGBA8Unorm) return {};
+    auto const bytes = img.mImageBytes.getSpan();
+    std::span<uint8_t const> rgba(bytes.data(), bytes.size());
+    auto face = uvToPixels(geo.face, geo.texW, geo.texH, img.mWidth, img.mHeight);
+    if (!face) return {};
+    std::optional<PixelRect> hat;
+    if (geo.hat) hat = uvToPixels(*geo.hat, geo.texW, geo.texH, img.mWidth, img.mHeight);
+    return extractFaceAt(rgba, img.mWidth, img.mHeight, *face, hat ? &*hat : nullptr, opts);
+}
+
+// Persona skins have no head in their main atlas: the head is drawn from the animated face texture
+// through the "geometry.animated_face_*" mesh. Classic skins keep the fixed atlas layout.
+FaceSource extractSkinFace(SerializedSkinImpl const& skin, FaceExtractOptions const& opts) {
+    FaceSource         out;
+    Json::Value const& geometry = skin.mGeometryData.get();
+    mce::Image const&  main     = skin.mSkinImage.get();
+
+    for (auto const& anim : skin.mSkinAnimatedImages.get()) {
+        if (static_cast<persona::AnimatedTextureType>(anim.mType) != persona::AnimatedTextureType::Face) continue;
+        auto geo = findGeometryFace(geometry, [](std::string const& id) {
+            return id.rfind("geometry.animated_face", 0) == 0;
+        });
+        if (!geo) break;
+        out.face = extractFromGeometry(*geo, anim.mImage.get(), opts);
+        if (!out.face.empty()) {
+            out.kind = "animated face";
+            return out;
+        }
+        break;
+    }
+
+    std::string const defaultName = skin.mDefaultGeometryName.get();
+    if (auto geo = findGeometryFace(geometry, [&](std::string const& id) { return !id.empty() && id == defaultName; })) {
+        out.face = extractFromGeometry(*geo, main, opts);
+        if (!out.face.empty()) {
+            out.kind = "geometry";
+            return out;
+        }
+    }
+
+    if (main.imageFormat != mce::ImageFormat::RGBA8Unorm) return out;
+    auto const bytes = main.mImageBytes.getSpan();
+    out.face = extractFace(std::span<uint8_t const>(bytes.data(), bytes.size()), main.mWidth, main.mHeight, opts);
+    out.kind = "classic";
+    return out;
+}
+
+// Changes to either the atlas or the animated face texture must re-extract the face.
+uint64_t skinContentHash(SerializedSkinImpl const& skin) {
+    auto const bytes = skin.mSkinImage.get().mImageBytes.getSpan();
+    uint64_t   h     = hashBytes(std::span<uint8_t const>(bytes.data(), bytes.size()));
+    for (auto const& anim : skin.mSkinAnimatedImages.get()) {
+        if (static_cast<persona::AnimatedTextureType>(anim.mType) != persona::AnimatedTextureType::Face) continue;
+        auto const fb = anim.mImage.get().mImageBytes.getSpan();
+        h = (h * 0x9E3779B97F4A7C15ull) ^ hashBytes(std::span<uint8_t const>(fb.data(), fb.size()));
+    }
+    return h;
 }
 
 } // namespace
@@ -87,17 +304,57 @@ void HeadCache::refresh(ClientLevel& level, HeadConfig const& cfg, double nowSec
         if (!skin) continue;
 
         try {
-            mce::Image const& img = skin->mObject.mSkinImage.get();
-            if (img.imageFormat != mce::ImageFormat::RGBA8Unorm) continue;
+            SerializedSkinImpl const& skinData = skin->mObject;
+            mce::Image const& img = skinData.mSkinImage.get();
             auto const bytes = img.mImageBytes.getSpan();
             std::span<uint8_t const> rgba(bytes.data(), bytes.size());
             // A skin can finish loading without replacing its player-list reference.
-            uint64_t const hash = hashBytes(rgba);
+            uint64_t const hash = skinContentHash(skinData);
+            bool const logThis  = cfg.verboseLog && e.loggedSkinHash != hash;
+            if (logThis) {
+                // Diagnostic for heads that look wrong: one line (and one dump) per distinct skin.
+                e.loggedSkinHash = hash;
+                if (auto self = ll::mod::NativeMod::current()) {
+                    self->getLogger().info(
+                        "skin '{}': {}x{} format={} bytes={} persona={} geometry='{}'",
+                        e.displayName,
+                        img.mWidth,
+                        img.mHeight,
+                        static_cast<int>(img.imageFormat),
+                        bytes.size(),
+                        static_cast<bool>(skin->mObject.mIsPersona),
+                        std::string(skin->mObject.mDefaultGeometryName.get())
+                    );
+                    dumpSkin(self->getModDir() / "debug", e.key, hash, img.mWidth, img.mHeight, rgba,
+                        skinData.mGeometryData.get());
+                    for (auto const& anim : skinData.mSkinAnimatedImages.get()) {
+                        mce::Image const& ai = anim.mImage.get();
+                        auto const        ab = ai.mImageBytes.getSpan();
+                        self->getLogger().info(
+                            "animated '{}': type={} {}x{} format={} frames={}",
+                            e.displayName,
+                            static_cast<int>(static_cast<persona::AnimatedTextureType>(anim.mType)),
+                            ai.mWidth,
+                            ai.mHeight,
+                            static_cast<int>(ai.imageFormat),
+                            static_cast<float>(anim.mFrames)
+                        );
+                        dumpSkin(self->getModDir() / "debug", e.key + "_anim" + std::to_string(static_cast<int>(static_cast<persona::AnimatedTextureType>(anim.mType))),
+                            hash, ai.mWidth, ai.mHeight, std::span<uint8_t const>(ab.data(), ab.size()), Json::Value());
+                    }
+                }
+            }
             if (!e.face.empty() && e.skinHash == hash && e.skinWidth == img.mWidth && e.skinHeight == img.mHeight
                 && e.faceHatEnabled == cfg.hatLayer) {
                 continue;
             }
-            FaceImage face = extractFace(rgba, img.mWidth, img.mHeight, opts);
+            FaceSource src  = extractSkinFace(skinData, opts);
+            FaceImage  face = std::move(src.face);
+            if (logThis) {
+                if (auto self = ll::mod::NativeMod::current()) {
+                    self->getLogger().info("face '{}': {} ({})", e.displayName, src.kind, face.empty() ? "none" : "ok");
+                }
+            }
             if (face.empty()) continue;
             auto runs      = buildRuns(face, 8);
             e.skinHash     = hash;

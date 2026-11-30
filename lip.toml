@@ -1,6 +1,6 @@
 format = 4
 id = "github.com/sh-ayu/ChatHeads"
-version = "1.0.3"
+version = "1.0.4"
 
 [info]
 name = "ChatHeads"

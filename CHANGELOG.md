@@ -2,6 +2,16 @@
 
 All notable changes to **ChatHeads** will be documented in this file.
 
+## [1.0.4] - 2026-11-30
+
+### Fixed
+
+- Character Creator (persona) skins showed part of the legs instead of the face. Their head is not in the main skin atlas, so the face is now read from the animated face texture at the position its geometry gives.
+
+### Changed
+
+- `verboseLog` now logs each chat line's resolved sender and each skin's format, and saves the raw skin textures and geometry to `mods/ChatHeads/debug/`.
+
 ## [1.0.3] - 2026-11-29
 
 ### Fixed

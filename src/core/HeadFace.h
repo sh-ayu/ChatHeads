@@ -30,6 +30,23 @@ FaceImage extractFace(
     FaceExtractOptions const& opts = {}
 );
 
+// A square region of a texture, in pixels.
+struct PixelRect {
+    uint32_t x = 0, y = 0, size = 0;
+};
+
+// Crops the face at `face` (and composites the overlay at `hat`, when given and the same size) from any
+// RGBA8 texture. Used for skins whose head is not in the classic atlas position (persona skins draw the
+// head from their animated face texture). `face.size` must be a multiple of 8. Empty on bad input.
+FaceImage extractFaceAt(
+    std::span<uint8_t const>  rgba,
+    uint32_t                  width,
+    uint32_t                  height,
+    PixelRect                 face,
+    PixelRect const*          hat,
+    FaceExtractOptions const& opts = {}
+);
+
 // Cheap content hash used to detect skin changes without keeping the whole atlas.
 uint64_t hashBytes(std::span<uint8_t const> bytes) noexcept;
 
