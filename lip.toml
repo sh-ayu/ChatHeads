@@ -5,7 +5,7 @@ version = "1.0.4"
 [info]
 name = "ChatHeads"
 description = "Player heads next to chat messages for Minecraft Bedrock. Renders through JavaChat (recommended companion)."
-tags = ["visual", "utility"]
+tags = ["visual", "utility", "social"]
 logo = "https://raw.githubusercontent.com/sh-ayu/ChatHeads/main/assets/icon.png"
 
 [[variants.""]]
