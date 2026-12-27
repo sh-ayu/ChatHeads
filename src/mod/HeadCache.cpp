@@ -28,6 +28,7 @@
 #include <mc/world/actor/player/persona/AnimatedTextureType.h>
 
 #include "core/SkinGeometry.h"
+#include "mod/LLCompat.h"
 #include <mc/deps/input/RectangleArea.h>
 #include <mc/deps/minecraft_renderer/renderer/BedrockTexture.h>
 #include <mc/deps/minecraft_renderer/renderer/BedrockTextureData.h>
@@ -40,6 +41,8 @@
 #include <mc/world/actor/player/SerializedSkinImpl.h>
 #include <mc/world/actor/player/SerializedSkinRef.h>
 #include <mc/world/actor/player/SkinImage.h>
+
+using llcompat::raw;
 
 namespace chatheads {
 namespace {
@@ -220,16 +223,16 @@ FaceImage extractFromGeometry(
 // through the "geometry.animated_face_*" mesh. Classic skins keep the fixed atlas layout.
 FaceSource extractSkinFace(SerializedSkinImpl const& skin, FaceExtractOptions const& opts) {
     FaceSource         out;
-    Json::Value const& geometry = skin.mGeometryData.get();
-    mce::Image const&  main     = skin.mSkinImage.get();
+    Json::Value const& geometry = raw(skin.mGeometryData);
+    mce::Image const&  main     = raw(skin.mSkinImage);
 
-    for (auto const& anim : skin.mSkinAnimatedImages.get()) {
+    for (auto const& anim : raw(skin.mSkinAnimatedImages)) {
         if (static_cast<persona::AnimatedTextureType>(anim.mType) != persona::AnimatedTextureType::Face) continue;
         auto geo = findGeometryFace(geometry, [](std::string const& id) {
             return id.rfind("geometry.animated_face", 0) == 0;
         });
         if (!geo) break;
-        out.face = extractFromGeometry(*geo, anim.mImage.get(), opts);
+        out.face = extractFromGeometry(*geo, raw(anim.mImage), opts);
         if (!out.face.empty()) {
             out.kind = "animated face";
             return out;
@@ -237,7 +240,7 @@ FaceSource extractSkinFace(SerializedSkinImpl const& skin, FaceExtractOptions co
         break;
     }
 
-    std::string const defaultName = skin.mDefaultGeometryName.get();
+    std::string const defaultName = raw(skin.mDefaultGeometryName);
     if (auto geo = findGeometryFace(geometry, [&](std::string const& id) { return !id.empty() && id == defaultName; })) {
         out.face = extractFromGeometry(*geo, main, opts);
         if (!out.face.empty()) {
@@ -255,11 +258,11 @@ FaceSource extractSkinFace(SerializedSkinImpl const& skin, FaceExtractOptions co
 
 // Changes to either the atlas or the animated face texture must re-extract the face.
 uint64_t skinContentHash(SerializedSkinImpl const& skin) {
-    auto const bytes = skin.mSkinImage.get().mImageBytes.getSpan();
+    auto const bytes = raw(skin.mSkinImage).mImageBytes.getSpan();
     uint64_t   h     = hashBytes(std::span<uint8_t const>(bytes.data(), bytes.size()));
-    for (auto const& anim : skin.mSkinAnimatedImages.get()) {
+    for (auto const& anim : raw(skin.mSkinAnimatedImages)) {
         if (static_cast<persona::AnimatedTextureType>(anim.mType) != persona::AnimatedTextureType::Face) continue;
-        auto const fb = anim.mImage.get().mImageBytes.getSpan();
+        auto const fb = raw(anim.mImage).mImageBytes.getSpan();
         h = (h * 0x9E3779B97F4A7C15ull) ^ hashBytes(std::span<uint8_t const>(fb.data(), fb.size()));
     }
     return h;
@@ -283,7 +286,7 @@ void HeadCache::refresh(ClientLevel& level, HeadConfig const& cfg, double nowSec
 
     auto const& list = level.getPlayerList();
     for (auto const& [uuid, ple] : list) {
-        std::string key = normalizeName(ple.mName.get());
+        std::string key = normalizeName(raw(ple.mName));
         if (key.empty()) continue;
 
         auto [it, inserted] = mEntries.try_emplace(key);
@@ -292,20 +295,20 @@ void HeadCache::refresh(ClientLevel& level, HeadConfig const& cfg, double nowSec
             e.key        = key;
             mKnownDirty  = true;
         }
-        if (e.xuid != ple.mXUID.get()) {
-            e.xuid      = ple.mXUID.get();
+        if (e.xuid != raw(ple.mXUID)) {
+            e.xuid      = raw(ple.mXUID);
             mKnownDirty = true;
         }
-        e.displayName = ple.mName.get();
+        e.displayName = raw(ple.mName);
         e.online      = true;
         if (e.lastUsedSec <= 0.0) e.lastUsedSec = nowSec;
 
-        auto const& skin = ple.mSkin->mSkinImpl;
+        auto const& skin = raw(ple.mSkin).mSkinImpl;
         if (!skin) continue;
 
         try {
             SerializedSkinImpl const& skinData = skin->mObject;
-            mce::Image const& img = skinData.mSkinImage.get();
+            mce::Image const& img = raw(skinData.mSkinImage);
             auto const bytes = img.mImageBytes.getSpan();
             std::span<uint8_t const> rgba(bytes.data(), bytes.size());
             // A skin can finish loading without replacing its player-list reference.
@@ -323,12 +326,12 @@ void HeadCache::refresh(ClientLevel& level, HeadConfig const& cfg, double nowSec
                         static_cast<int>(img.imageFormat),
                         bytes.size(),
                         static_cast<bool>(skin->mObject.mIsPersona),
-                        std::string(skin->mObject.mDefaultGeometryName.get())
+                        std::string(raw(skin->mObject.mDefaultGeometryName))
                     );
                     dumpSkin(self->getModDir() / "debug", e.key, hash, img.mWidth, img.mHeight, rgba,
-                        skinData.mGeometryData.get());
-                    for (auto const& anim : skinData.mSkinAnimatedImages.get()) {
-                        mce::Image const& ai = anim.mImage.get();
+                        raw(skinData.mGeometryData));
+                    for (auto const& anim : raw(skinData.mSkinAnimatedImages)) {
+                        mce::Image const& ai = raw(anim.mImage);
                         auto const        ab = ai.mImageBytes.getSpan();
                         self->getLogger().info(
                             "animated '{}': type={} {}x{} format={} frames={}",
