@@ -8,6 +8,8 @@ A **LeviLamina client mod** for **Minecraft Bedrock Edition** (Windows x64) that
 
 Built against **LeviLamina 26.60.8** (Minecraft Bedrock **1.26.60.5**).
 
+If you enjoy ChatHeads, a star on GitHub helps other players find it.
+
 ---
 
 ## Features
